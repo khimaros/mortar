@@ -39,6 +39,10 @@ export function removeTrailingNewlines(lines: string[]): void {
     while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
 }
 
+export function clampLines(lines: string[], multiline: boolean): void {
+    if (!multiline && lines.length > 1) lines.splice(1);
+}
+
 export function isOnlySpaces(s: string): boolean {
     return /^[ \t]*$/.test(s);
 }

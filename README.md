@@ -42,6 +42,7 @@ day-to-day workflow is automatic ghost-text suggestions while typing (`Tab` to a
 
 - `mortar.endpoint` / `mortar.model` -- server base URL (trailing `/v1`, `/v1/completions`, `/v1/chat/completions`, or `/infill` stripped) and model ID; optional `mortar.apiKey` for bearer auth.
 - `mortar.mode` -- `auto` (default), `infill`, `openai`, or `chat`.
+- `mortar.multilineCompletions` -- allow multi-line completions (default `true`; set `false` for fast single-line suggestions).
 - `Mortar: Show Menu` -- quick-pick for setup, endpoint, model, toggle, and settings (also bound to clicking the status bar item).
 - `Mortar: Trigger Completion` / `Mortar: Toggle Automatic Completion` -- force a fresh completion or pause auto-triggering.
 - `Mortar: Accept Next Line of Completion` / `Mortar: Accept Next Word of Completion` -- keybinding wrappers for partial acceptance.

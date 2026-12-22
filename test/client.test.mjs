@@ -337,6 +337,43 @@ test("client chat mode: disables thinking by default and retries without extra k
     });
 });
 
+test("client stop sequences: forwarded to /infill, merged in /v1/completions, and single-line guided in /v1/chat/completions", async () => {
+    await withMockServer((req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (req.url === "/infill") {
+            res.end(JSON.stringify({ content: "return 1;" }));
+            return;
+        }
+        if (req.url === "/v1/completions") {
+            res.end(JSON.stringify({ choices: [{ text: "return 2;" }] }));
+            return;
+        }
+        if (req.url === "/v1/chat/completions") {
+            res.end(JSON.stringify({ choices: [{ message: { content: "return 3;" } }] }));
+            return;
+        }
+        res.end("{}");
+    }, async (endpoint, requests) => {
+        const stop = ["\n", "\r\n"];
+        const req = { inputPrefix: "function f() {\n", inputSuffix: "\n}", prompt: "    ", linePrefix: "    ", stop };
+
+        const cInfill = new FimClient(makeConfig(endpoint, { mode: "infill" }));
+        await cInfill.getCompletion(req, new AbortController().signal);
+        assert.deepEqual(requests[0].body.stop, stop);
+
+        const cOpenai = new FimClient(makeConfig(endpoint, { mode: "openai", model: "qwen2.5-coder-7b" }));
+        await cOpenai.getCompletion(req, new AbortController().signal);
+        assert.ok(requests[1].body.stop.includes("\n"));
+        assert.ok(requests[1].body.stop.includes("\r\n"));
+        assert.ok(requests[1].body.stop.includes("<|fim_middle|>"));
+
+        const cChat = new FimClient(makeConfig(endpoint, { mode: "chat", model: "llama-3.3-70b-instruct" }));
+        await cChat.getCompletion(req, new AbortController().signal);
+        assert.match(requests[2].body.messages[0].content, /single line/i);
+        assert.equal(requests[2].body.stop, undefined);
+    });
+});
+
 test("client openai mode: preserves cursor indentation on blank indented line", async () => {
     await withMockServer((req, res) => {
         if (req.url === "/v1/completions") {

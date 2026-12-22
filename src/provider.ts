@@ -8,12 +8,15 @@ import {
     FimContext,
     buildFimContext,
     buildPrefetchContext,
+    clampLines,
     delay,
     removeLeadingSpaces,
     removeTrailingNewlines,
     shouldDiscardSuggestion,
     trimSuggestion,
 } from "./util";
+
+const SINGLE_LINE_STOPS = ["\n", "\r\n"];
 
 export class FimProvider implements vscode.InlineCompletionItemProvider {
     private cache: LruCache;
@@ -126,6 +129,7 @@ export class FimProvider implements vscode.InlineCompletionItemProvider {
         this.statusbar.showThinking();
         try {
             const inputExtra = this.ring.snapshot(safeChunkFilename(document.uri));
+            const stop = this.cfg.multilineCompletions ? undefined : SINGLE_LINE_STOPS;
             const data = await this.client.getCompletion(
                 {
                     inputPrefix: ctx.inputPrefix,
@@ -134,6 +138,7 @@ export class FimProvider implements vscode.InlineCompletionItemProvider {
                     linePrefix: ctx.linePrefix,
                     nIndent: ctx.nIndent || undefined,
                     inputExtra,
+                    stop,
                 },
                 ac.signal,
             );
@@ -172,6 +177,7 @@ export class FimProvider implements vscode.InlineCompletionItemProvider {
         for (const c of completions) {
             const lines = c.split(/\r?\n/);
             removeTrailingNewlines(lines);
+            clampLines(lines, this.cfg.multilineCompletions);
             if (shouldDiscardSuggestion(lines, document, position, ctx.linePrefix, ctx.lineSuffix, ctx.spacesToRemove)) {
                 continue;
             }
@@ -190,6 +196,7 @@ export class FimProvider implements vscode.InlineCompletionItemProvider {
         const ac = new AbortController();
         this.prefetchAc = ac;
         const inputExtra = this.ring.snapshot(safeChunkFilename(document.uri));
+        const stop = this.cfg.multilineCompletions ? undefined : SINGLE_LINE_STOPS;
         this.client.getCompletion(
             {
                 inputPrefix: next.inputPrefix,
@@ -198,6 +205,7 @@ export class FimProvider implements vscode.InlineCompletionItemProvider {
                 linePrefix: next.linePrefix,
                 nIndent: next.nIndent || undefined,
                 inputExtra,
+                stop,
             },
             ac.signal,
         ).then((data) => {

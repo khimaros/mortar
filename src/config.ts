@@ -26,6 +26,7 @@ export interface Config {
     statusBarTimings: boolean;
     ringNChunks: number;
     prefetch: boolean;
+    multilineCompletions: boolean;
 }
 
 export function readConfig(): Config {
@@ -50,5 +51,6 @@ export function readConfig(): Config {
         statusBarTimings: c.get<boolean>("statusBarTimings", false),
         ringNChunks: c.get<number>("ringNChunks", 16),
         prefetch: c.get<boolean>("prefetch", false),
+        multilineCompletions: c.get<boolean>("multilineCompletions", true),
     };
 }

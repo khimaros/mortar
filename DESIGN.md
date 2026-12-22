@@ -145,6 +145,7 @@ all configuration keys live under `mortar.*`:
 - `mortar.statusBarTimings` -- show completion timings inline on the status bar (default `false`; timings always appear in the tooltip).
 - `mortar.ringNChunks` -- max recent chunks from other open buffers sent as `input_extra` (default `16`, `0` disables).
 - `mortar.prefetch` -- speculatively fetch the next completion after each accept (default `false`).
+- `mortar.multilineCompletions` -- allow completions to span multiple lines (default `true`; when `false`, sends newline stop sequences on `/infill` and `/v1/completions`, guides single-line output on `/v1/chat/completions`, and clamps suggestions to one line).
 
 ## commands
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
     buildFimContext,
     buildPrefetchContext,
+    clampLines,
     normalizeEndpoint,
     shouldDiscardSuggestion,
     trimSuggestion,
@@ -89,4 +90,14 @@ test("buildPrefetchContext normalizes whitespace-only trailing line to empty pro
 
 test("trimSuggestion trims matching line suffix", () => {
     assert.equal(trimSuggestion(["foo(bar);", "second"], ");"), "foo(bar");
+});
+
+test("clampLines limits suggestions to a single line when multiline is false", () => {
+    const multi = ["const a = 1;", "const b = 2;", "const c = 3;"];
+    clampLines(multi, true);
+    assert.deepEqual(multi, ["const a = 1;", "const b = 2;", "const c = 3;"]);
+
+    const single = ["const a = 1;", "const b = 2;", "const c = 3;"];
+    clampLines(single, false);
+    assert.deepEqual(single, ["const a = 1;"]);
 });

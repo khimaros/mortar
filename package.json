@@ -2,7 +2,7 @@
   "name": "mortar",
   "displayName": "Mortar",
   "description": "minimal fill-in-middle autocomplete backed by a remote llama.cpp or openai-compatible server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "khimaros",
   "license": "GPL-3.0-or-later",
   "icon": "resources/logo.png",
@@ -135,6 +135,11 @@
           "type": "boolean",
           "default": false,
           "description": "speculatively fetch the next completion assuming the current one is accepted, and cache it."
+        },
+        "mortar.multilineCompletions": {
+          "type": "boolean",
+          "default": true,
+          "description": "allow completions to span multiple lines. when false, stops generation at newline and clamps to a single line."
         }
       }
     },

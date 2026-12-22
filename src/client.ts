@@ -15,6 +15,7 @@ export interface FimRequest {
     linePrefix?: string;
     nIndent?: number;
     inputExtra?: { text: string; filename: string }[];
+    stop?: string[];
 }
 
 export interface FimResponse {
@@ -36,6 +37,7 @@ const CAPABILITY_ERROR_STATUSES = new Set([400, 404, 405, 422, 501]);
 const INFILL_UNSUPPORTED_RE = /infill|fim|not.?supported|prefix token|suffix token|middle token/i;
 const CHAT_SYSTEM_PROMPT =
     "you are a code fill-in-the-middle engine. return only the exact raw code to insert at <CURSOR> between <PREFIX> and <SUFFIX>. do not repeat prefix or suffix text. no explanations, no markdown fences.";
+const CHAT_SINGLE_LINE_HINT = " return a single line of code only.";
 
 function isAbortError(err: unknown): boolean {
     return typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError";
@@ -176,6 +178,7 @@ export class FimClient {
         };
         if (req.nIndent !== undefined) body.n_indent = req.nIndent;
         if (this.cfg.model.trim()) body.model = this.cfg.model;
+        if (req.stop?.length) body.stop = req.stop;
         const started = Date.now();
         const res = await this.post("/infill", body, signal);
         if (!res.ok) {
@@ -206,6 +209,9 @@ export class FimClient {
             cursorPrompt,
             req.inputSuffix,
         );
+        const stop = req.stop?.length
+            ? Array.from(new Set([...spec.stop, ...req.stop]))
+            : spec.stop;
         const body: Record<string, unknown> = {
             model: this.cfg.model,
             prompt,
@@ -213,7 +219,7 @@ export class FimClient {
             temperature: 0.1,
             top_p: 0.99,
             stream: false,
-            stop: spec.stop,
+            stop,
         };
         const started = Date.now();
         const res = await this.post("/v1/completions", body, signal);
@@ -235,10 +241,12 @@ export class FimClient {
         const cursorPrompt = req.linePrefix ?? req.prompt;
         const fullPrefix = req.inputPrefix + cursorPrompt;
         const userMessage = `<PREFIX>\n${fullPrefix}<CURSOR>\n</PREFIX>\n<SUFFIX>\n${req.inputSuffix}</SUFFIX>`;
+        const singleLine = Boolean(req.stop?.some((s) => s.includes("\n")));
+        const systemPrompt = singleLine ? CHAT_SYSTEM_PROMPT + CHAT_SINGLE_LINE_HINT : CHAT_SYSTEM_PROMPT;
         const baseBody: Record<string, unknown> = {
             model: this.cfg.model,
             messages: [
-                { role: "system", content: CHAT_SYSTEM_PROMPT },
+                { role: "system", content: systemPrompt },
                 { role: "user", content: userMessage },
             ],
             max_tokens: this.cfg.nPredict,
