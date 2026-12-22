@@ -2,7 +2,7 @@
   "name": "mortar",
   "displayName": "Mortar",
   "description": "minimal fill-in-middle autocomplete backed by a remote llama.cpp or openai-compatible server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "khimaros",
   "license": "GPL-3.0-or-later",
   "icon": "resources/logo.png",
@@ -13,8 +13,13 @@
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Programming Languages", "Machine Learning"],
-  "activationEvents": ["onStartupFinished"],
+  "categories": [
+    "Programming Languages",
+    "Machine Learning"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "configuration": {
@@ -23,7 +28,7 @@
         "mortar.endpoint": {
           "type": "string",
           "default": "http://localhost:7860",
-          "description": "base url of the inference server (e.g. http://localhost:7860). a trailing /v1 or /infill is stripped automatically."
+          "description": "base url of the inference server (e.g. http://localhost:7860). trailing /v1, /v1/completions, /v1/chat/completions, or /infill is stripped automatically."
         },
         "mortar.model": {
           "type": "string",
@@ -37,9 +42,14 @@
         },
         "mortar.mode": {
           "type": "string",
-          "enum": ["auto", "infill", "openai"],
+          "enum": [
+            "auto",
+            "infill",
+            "openai",
+            "chat"
+          ],
           "default": "auto",
-          "description": "auto: probe /infill, fall back to /v1/completions. infill: force native llama.cpp /infill. openai: force /v1/completions with a fim prompt template."
+          "description": "auto: probe /infill, fall back to /v1/completions (for fim models) or /v1/chat/completions (for non-fim models / chat-only providers). infill: force native llama.cpp /infill. openai: force /v1/completions with a fim template. chat: force /v1/chat/completions instruct-fim."
         },
         "mortar.openaiPromptTemplate": {
           "type": "string",
@@ -48,8 +58,17 @@
         },
         "mortar.openaiStopStrings": {
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>", "<|endoftext|>", "<|file_sep|>", "<|repo_name|>"],
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "<|fim_prefix|>",
+            "<|fim_suffix|>",
+            "<|fim_middle|>",
+            "<|endoftext|>",
+            "<|file_sep|>",
+            "<|repo_name|>"
+          ],
           "description": "stop strings used in openai mode."
         },
         "mortar.nPrefix": {
@@ -161,16 +180,18 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -p . --watch",
-    "lint": "eslint src --ext ts",
+    "lint": "eslint src",
     "test": "npm run compile && node --test test/*.test.mjs",
     "precommit": "npm run lint && npm run compile && npm run test"
   },
   "devDependencies": {
-    "@types/node": "^20.11.0",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
     "@types/vscode": "^1.85.0",
-    "@typescript-eslint/eslint-plugin": "^7.0.0",
-    "@typescript-eslint/parser": "^7.0.0",
-    "eslint": "^8.56.0",
-    "typescript": "^5.4.0"
+    "@vscode/vsce": "^4.1.1",
+    "eslint": "^10.17.0",
+    "ovsx": "^1.5.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

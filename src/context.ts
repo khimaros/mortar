@@ -1,3 +1,4 @@
+import * as path from "path";
 import * as vscode from "vscode";
 
 // ring buffer of chunks from recently-edited buffers, passed to /infill as
@@ -9,6 +10,13 @@ export interface Chunk {
 }
 
 const CHUNK_LINES = 16;
+
+// use workspace-relative paths (or basename outside workspace) to avoid leaking local home paths.
+export function safeChunkFilename(uri: vscode.Uri): string {
+    const rel = vscode.workspace.asRelativePath(uri, false);
+    if (rel && !path.isAbsolute(rel)) return rel;
+    return path.basename(uri.fsPath);
+}
 
 export class ContextRing {
     private chunks: Chunk[] = [];
@@ -23,13 +31,13 @@ export class ContextRing {
     recordEdit(doc: vscode.TextDocument, range: vscode.Range): void {
         if (this.capacity <= 0) return;
         if (doc.uri.scheme !== "file") return;
-        const start = Math.max(0, range.start.line - CHUNK_LINES / 2);
+        const start = Math.max(0, range.start.line - Math.floor(CHUNK_LINES / 2));
         const end = Math.min(doc.lineCount, start + CHUNK_LINES);
         const lines: string[] = [];
         for (let i = start; i < end; i++) lines.push(doc.lineAt(i).text);
         const text = lines.join("\n");
         if (!text.trim()) return;
-        const filename = doc.uri.fsPath;
+        const filename = safeChunkFilename(doc.uri);
         // dedupe: drop any existing chunk with identical text, then append as most-recent.
         this.chunks = this.chunks.filter((c) => c.text !== text);
         this.chunks.push({ filename, text });

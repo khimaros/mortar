@@ -11,34 +11,41 @@ tabbyapi, llama-swap, etc.
 
 ## modules (src/)
 
-- `config.ts` — reads `mortar.*` settings. normalizes the endpoint by stripping
-  trailing `/v1` or `/infill` so the client can append whichever path it needs.
-- `client.ts` — single class `FimClient` that speaks either `/infill` (native
-  llama.cpp) or `/v1/completions` (openai-compat). in `auto` mode it probes
-  `/infill` once per session with `n_predict:0` and caches the decision.
-- `cache.ts` — small lru keyed by `sha1(prefix|suffix|prompt)`. exposes
+- `config.ts` -- reads `mortar.*` settings and re-exports `normalizeEndpoint`.
+- `client.ts` -- single class `FimClient` implementing a 3-tier degradation chain:
+  1. native llama.cpp `/infill` (preferred; server applies GGUF FIM tokens and accepts `input_extra` + `n_indent`),
+  2. OpenAI-compatible `/v1/completions` with per-model FIM templates and stop strings,
+  3. OpenAI-compatible `/v1/chat/completions` instruct-FIM for non-FIM models and chat-only providers.
+  in `auto` mode it probes `/infill` once with `n_predict:0`, never caches transient or aborted probe failures, and surfaces HTTP errors clearly via `HttpError`.
+- `cache.ts` -- small lru keyed by `sha1(prefix\0suffix\0prompt)`. exposes
   `lookupWithPromptPrefix` so typing forward reuses a cached completion by
   trimming the matching head off its cached content.
-- `util.ts` — local context gathering (`getPrefixLines` / `getSuffixLines`),
-  plus the discard-repeat and suggestion-trim helpers ported from
-  `reference/llama.vscode/src/completion.ts`.
-- `provider.ts` — vscode `InlineCompletionItemProvider`. debounces automatic
-  triggers, serializes inflight requests, honors the cancellation token (wired
+- `util.ts` -- endpoint normalization (`normalizeEndpoint`), context and prefetch builders (`buildFimContext`, `buildPrefetchContext`), plus bounds-safe `shouldDiscardSuggestion` and `trimSuggestion`.
+- `provider.ts` -- vscode `InlineCompletionItemProvider`. debounces automatic
+  triggers, serializes inflight requests, cancels stale prefetches, honors the cancellation token (wired
   to an `AbortController`), and filters/caches results.
-- `extension.ts` — wires the provider, registers commands, and re-reads config
+- `extension.ts` -- wires the provider, registers commands (respecting workspace vs global settings), and re-reads config
   on change.
-- `statusbar.ts` — right-aligned `StatusBarItem` reflecting state
-  (idle / disabled / thinking / done-with-timings / error). clicking it opens
+- `statusbar.ts` -- right-aligned `StatusBarItem` reflecting state
+  (idle / disabled / thinking / done-with-timings / error) and active protocol in the tooltip. clicking it opens
   the mortar quick-pick menu. hidden when `mortar.statusBar` is false.
-- `models.ts` — `listModels(endpoint, apiKey)` hits `GET {endpoint}/v1/models`,
+- `models.ts` -- `listModels(endpoint, apiKey)` hits `GET {endpoint}/v1/models`,
   returning the sorted list of model ids for the setup quick-pick.
-- `templates.ts` — per-model fim prompt templates for openai mode
-  (deepseek, codellama/starcoder, qwen). used only when the user hasn't
-  overridden `mortar.openaiPromptTemplate` from its default.
-- `context.ts` — `ContextRing`, a small ring buffer of chunks captured from
+- `templates.ts` -- per-model FIM prompt templates and stop strings (Qwen Coder, DeepSeek Coder, StarCoder/SantaCoder/Granite/StableCode, CodeLlama, Codestral, CodeGemma), single-pass `renderPromptTemplate`, and `cleanChatCompletion` (strips `<think>` blocks, markdown fences, and boundary echoes).
+- `context.ts` -- `ContextRing`, a small ring buffer of workspace-relative chunks captured from
   `onDidChangeTextDocument`. the most-recent chunks (minus the active file)
   ride along as `input_extra` on each completion. ported loosely from
   llama.vim's `s:pick_chunk`.
+
+## protocol degradation
+
+in `auto` mode, `FimClient` degrades predictably from highest-fidelity FIM to broadest compatibility:
+
+1. **native `/infill` (`llama-server` / `llama-swap`)**: probed first with `n_predict: 0`. used whenever the server returns `200 OK`.
+2. **OpenAI `/v1/completions` (FIM)**: used when `/infill` is absent (`404`/`405`) and either the model matches a known FIM family or `mortar.openaiPromptTemplate` was customized. selects matching FIM tokens and stop strings automatically.
+3. **OpenAI `/v1/chat/completions` (non-FIM instruct-FIM)**: used directly when `llama-server` reports that the loaded model lacks FIM tokens (`HTTP 501` / infill unsupported), when `/v1/completions` is unavailable, or when the model is a non-FIM chat/reasoning model (e.g. `llama-3`, `gemma-3`, `deepseek-r1`, `gpt-4o`, `claude`). responses are cleaned to remove `<think>` tags and markdown fences.
+
+transient network failures and `AbortError` cancellations never lock in a degraded tier. the active tier is shown in the status bar tooltip.
 
 ## request shapes
 
@@ -75,6 +82,22 @@ default template is qwen-style: `<|fim_prefix|>{prefix}{prompt}<|fim_suffix|>{su
 override via `mortar.openaiPromptTemplate` for other families (codellama,
 deepseek).
 
+### chat fallback (non-fim / chat-only providers)
+
+```
+POST {endpoint}/v1/chat/completions
+{
+  model,
+  messages: [
+    { role: "system", content: "fill-in-the-middle code engine..." },
+    { role: "user", content: "<PREFIX>\n{prefix}{linePrefix}<CURSOR>\n</PREFIX>\n<SUFFIX>\n{suffix}</SUFFIX>" }
+  ],
+  max_tokens, temperature: 0.1, top_p: 0.99, stream: false
+}
+```
+
+response: `{ choices: [{ message: { content } }], usage, model }`. `<think>` blocks, markdown code fences, and echoed boundary text are stripped before display.
+
 ## context gathering
 
 - `input_prefix` = up to `nPrefix` lines above the cursor, joined with `\n`, plus trailing newline.
@@ -101,17 +124,39 @@ deepseek).
    compute the new prefix/suffix/prompt, and fire a background `getCompletion`
    that populates the cache so the post-accept re-trigger hits instantly.
 
+## settings
+
+all configuration keys live under `mortar.*`:
+
+- `mortar.endpoint` -- base URL of the inference server (default `http://localhost:7860`; trailing `/v1`, `/v1/completions`, `/v1/chat/completions`, or `/infill` stripped automatically).
+- `mortar.model` -- model name to request (optional when the server serves a single loaded model).
+- `mortar.apiKey` -- optional bearer token sent in the `Authorization` header.
+- `mortar.mode` -- `auto` (default; `/infill` -> `/v1/completions` -> `/v1/chat/completions`), `infill`, `openai`, or `chat`.
+- `mortar.openaiPromptTemplate` -- FIM template for OpenAI mode (default `<|fim_prefix|>{prefix}{prompt}<|fim_suffix|>{suffix}<|fim_middle|>`).
+- `mortar.openaiStopStrings` -- stop strings used in OpenAI mode.
+- `mortar.nPrefix` / `mortar.nSuffix` -- lines before/after cursor included in context (defaults `256` / `64`).
+- `mortar.nPredict` -- max tokens to predict (default `128`).
+- `mortar.tMaxPromptMs` / `mortar.tMaxPredictMs` -- server-side prompt and prediction time budgets for native `/infill` (defaults `500` / `1000`).
+- `mortar.debounceMs` -- debounce delay before automatic completions fire (default `150`).
+- `mortar.maxLineSuffix` -- skip automatic completion when more than this many characters follow the cursor on the current line (default `8`).
+- `mortar.auto` -- trigger completions automatically while typing (default `true`).
+- `mortar.maxCacheKeys` -- LRU completion cache capacity (default `250`).
+- `mortar.statusBar` -- show the right-aligned status bar item (default `true`).
+- `mortar.statusBarTimings` -- show completion timings inline on the status bar (default `false`; timings always appear in the tooltip).
+- `mortar.ringNChunks` -- max recent chunks from other open buffers sent as `input_extra` (default `16`, `0` disables).
+- `mortar.prefetch` -- speculatively fetch the next completion after each accept (default `false`).
+
 ## commands
 
-- `mortar.triggerCompletion` — force a fresh (non-cached) suggestion.
-- `mortar.toggleAuto` — flip `mortar.auto`.
-- `mortar.setup` / `mortar.configureEndpoint` / `mortar.selectModel` — onboarding.
-- `mortar.showMenu` — quick-pick of all of the above (also bound to the status bar click).
-- `mortar.openSettings` — jump to the extension's settings pane.
-- `mortar.acceptLine` / `mortar.acceptWord` — thin wrappers over
+- `mortar.triggerCompletion` -- force a fresh (non-cached) suggestion.
+- `mortar.toggleAuto` -- flip `mortar.auto`.
+- `mortar.setup` / `mortar.configureEndpoint` / `mortar.selectModel` -- onboarding.
+- `mortar.showMenu` -- quick-pick of all of the above (also bound to the status bar click).
+- `mortar.openSettings` -- jump to the extension's settings pane.
+- `mortar.acceptLine` / `mortar.acceptWord` -- thin wrappers over
   `editor.action.inlineSuggest.acceptNextLine` / `acceptNextWord` for keybindings.
 
 ## reference
 
-- `reference/llama.vscode/` — upstream vs code extension (full feature set).
-- `reference/llama.vim/` — upstream vim plugin (closest in spirit to this extension).
+- `reference/llama.vscode/` -- upstream vs code extension (full feature set).
+- `reference/llama.vim/` -- upstream vim plugin (closest in spirit to this extension).

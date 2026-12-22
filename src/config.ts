@@ -1,6 +1,10 @@
 import * as vscode from "vscode";
+import { DEFAULT_STOP_STRINGS, DEFAULT_TEMPLATE } from "./templates";
+import { normalizeEndpoint } from "./util";
 
-export type Mode = "auto" | "infill" | "openai";
+export { normalizeEndpoint };
+
+export type Mode = "auto" | "infill" | "openai" | "chat";
 
 export interface Config {
     endpoint: string;
@@ -24,13 +28,6 @@ export interface Config {
     prefetch: boolean;
 }
 
-// strip trailing /v1 or /infill so the client can append whichever path it needs
-export function normalizeEndpoint(raw: string): string {
-    let e = raw.trim().replace(/\/+$/, "");
-    e = e.replace(/\/(v1|infill)$/, "");
-    return e;
-}
-
 export function readConfig(): Config {
     const c = vscode.workspace.getConfiguration("mortar");
     return {
@@ -38,8 +35,8 @@ export function readConfig(): Config {
         model: c.get<string>("model", ""),
         apiKey: c.get<string>("apiKey", ""),
         mode: c.get<Mode>("mode", "auto"),
-        openaiPromptTemplate: c.get<string>("openaiPromptTemplate", ""),
-        openaiStopStrings: c.get<string[]>("openaiStopStrings", []),
+        openaiPromptTemplate: c.get<string>("openaiPromptTemplate", DEFAULT_TEMPLATE),
+        openaiStopStrings: c.get<string[]>("openaiStopStrings", DEFAULT_STOP_STRINGS),
         nPrefix: c.get<number>("nPrefix", 256),
         nSuffix: c.get<number>("nSuffix", 64),
         nPredict: c.get<number>("nPredict", 128),

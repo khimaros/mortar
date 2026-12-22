@@ -1,13 +1,13 @@
 import * as crypto from "crypto";
 
-// lru of completion lists keyed by hash(prefix|suffix|prompt). the prefix-extension
+// lru of completion lists keyed by hash(prefix\0suffix\0prompt). the prefix-extension
 // lookup lets typing forward still hit cache without a new server round-trip.
 export class LruCache {
     private map = new Map<string, string[]>();
     constructor(private max: number) {}
 
     static hash(prefix: string, suffix: string, prompt: string): string {
-        return crypto.createHash("sha1").update(prefix + "|" + suffix + "|" + prompt).digest("hex");
+        return crypto.createHash("sha1").update(prefix + "\0" + suffix + "\0" + prompt).digest("hex");
     }
 
     get(key: string): string[] | undefined {
@@ -20,6 +20,7 @@ export class LruCache {
     }
 
     put(key: string, value: string[]): void {
+        if (this.max <= 0) return;
         if (this.map.has(key)) this.map.delete(key);
         this.map.set(key, value);
         while (this.map.size > this.max) {

@@ -6,13 +6,34 @@ import { StatusBar } from "./statusbar";
 import { listModels } from "./models";
 import { ContextRing } from "./context";
 
+let onboardingTimer: NodeJS.Timeout | undefined;
+
+// update workspace setting if already overridden there, otherwise write to global user settings.
+function configTarget(c: vscode.WorkspaceConfiguration, key: string): vscode.ConfigurationTarget {
+    const info = c.inspect(key);
+    return info?.workspaceValue !== undefined
+        ? vscode.ConfigurationTarget.Workspace
+        : vscode.ConfigurationTarget.Global;
+}
+
+function isUnconfigured(): boolean {
+    const c = vscode.workspace.getConfiguration("mortar");
+    const ep = c.inspect<string>("endpoint");
+    const model = c.inspect<string>("model");
+    const hasEndpoint = ep?.globalValue !== undefined || ep?.workspaceValue !== undefined;
+    const hasModel = Boolean(c.get<string>("model", "").trim())
+        || model?.globalValue !== undefined
+        || model?.workspaceValue !== undefined;
+    return !hasEndpoint && !hasModel;
+}
+
 export function activate(context: vscode.ExtensionContext) {
     let cfg = readConfig();
     const client = new FimClient(cfg);
     const statusbar = new StatusBar();
     const ring = new ContextRing(cfg.ringNChunks);
     const provider = new FimProvider(cfg, client, statusbar, ring);
-    context.subscriptions.push(statusbar);
+    context.subscriptions.push(statusbar, provider);
 
     context.subscriptions.push(
         vscode.workspace.onDidChangeTextDocument((e) => {
@@ -40,8 +61,9 @@ export function activate(context: vscode.ExtensionContext) {
             await vscode.commands.executeCommand("editor.action.inlineSuggest.trigger");
         }),
         vscode.commands.registerCommand("mortar.toggleAuto", async () => {
+            const c = vscode.workspace.getConfiguration("mortar");
             const target = !cfg.auto;
-            await vscode.workspace.getConfiguration("mortar").update("auto", target, vscode.ConfigurationTarget.Global);
+            await c.update("auto", target, configTarget(c, "auto"));
             vscode.window.showInformationMessage(`Mortar: automatic completion ${target ? "enabled" : "disabled"}`);
         }),
         vscode.commands.registerCommand("mortar.configureEndpoint", () => configureEndpoint()),
@@ -71,11 +93,12 @@ export function activate(context: vscode.ExtensionContext) {
         }),
     );
 
-    // onboarding: if no model is configured, offer setup once on activate.
-    if (!cfg.model.trim()) {
-        setTimeout(async () => {
+    // onboarding: prompt once on activate only when neither endpoint nor model has been configured.
+    if (isUnconfigured()) {
+        onboardingTimer = setTimeout(async () => {
+            onboardingTimer = undefined;
             const pick = await vscode.window.showInformationMessage(
-                "Mortar: no model configured. Run setup to pick one?",
+                "Mortar: no server configured yet. Run setup to pick an endpoint and model?",
                 "Run setup",
                 "Open settings",
                 "Dismiss",
@@ -87,7 +110,8 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 async function configureEndpoint(): Promise<string | undefined> {
-    const current = vscode.workspace.getConfiguration("mortar").get<string>("endpoint", "");
+    const c = vscode.workspace.getConfiguration("mortar");
+    const current = c.get<string>("endpoint", "");
     const value = await vscode.window.showInputBox({
         title: "Mortar: server endpoint",
         prompt: "base url of your llama.cpp / openai-compatible server",
@@ -97,7 +121,7 @@ async function configureEndpoint(): Promise<string | undefined> {
     });
     if (value === undefined) return undefined;
     const normalized = normalizeEndpoint(value);
-    await vscode.workspace.getConfiguration("mortar").update("endpoint", normalized, vscode.ConfigurationTarget.Global);
+    await c.update("endpoint", normalized, configTarget(c, "endpoint"));
     return normalized;
 }
 
@@ -116,7 +140,7 @@ async function selectModel(): Promise<string | undefined> {
             () => listModels(endpoint, apiKey),
         );
     } catch (err: any) {
-        vscode.window.showErrorMessage(`Mortar: could not list models — ${err?.message ?? err}`);
+        vscode.window.showErrorMessage(`Mortar: could not list models -- ${err?.message ?? err}`);
         return undefined;
     }
     if (!ids.length) {
@@ -134,7 +158,7 @@ async function selectModel(): Promise<string | undefined> {
         ignoreFocusOut: true,
     });
     if (!picked) return undefined;
-    await c.update("model", picked.label, vscode.ConfigurationTarget.Global);
+    await c.update("model", picked.label, configTarget(c, "model"));
     vscode.window.showInformationMessage(`Mortar: model set to ${picked.label}`);
     return picked.label;
 }
@@ -173,4 +197,9 @@ async function showMenu(): Promise<void> {
     }
 }
 
-export function deactivate() {}
+export function deactivate() {
+    if (onboardingTimer) {
+        clearTimeout(onboardingTimer);
+        onboardingTimer = undefined;
+    }
+}

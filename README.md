@@ -1,91 +1,86 @@
-# mortar
+# <img src="resources/logo.png" alt="" width="40"> mortar
 
-minimal fill-in-the-middle autocomplete for vs code, backed by a remote llama.cpp or openai-compatible server.
+minimal fill-in-the-middle (FIM) code autocomplete for VS Code backed by a remote llama.cpp or OpenAI-compatible server.
 
-the middle that holds your code together.
+![mortar dark OLED VS Code FIM completion](docs/media/hero.png)
 
-## prerequisites
+status: active | tags: ai, desktop
 
-llama.cpp server (for infill) or an openai compatible endpoint.
+most AI editor extensions bundle chat sidebars, local model managers, and account logins when all you want is fast inline completions from a server you already run. mortar keeps only the FIM ghost-text loop, talks directly to your llama.cpp or OpenAI-compatible endpoint, and stays out of your way.
 
-can be a cloud provider or self-hosted.
+## features
 
-for best results, use an FIM compatible model like `qwen3-coder-30b-a3b-instruct`
+- **predictable 3-tier protocol degradation**: uses native llama.cpp `/infill` when the model supports FIM, degrades to OpenAI `/v1/completions` with per-model FIM templates/stops (Qwen Coder, DeepSeek Coder, StarCoder, CodeLlama, Codestral, CodeGemma), and degrades to `/v1/chat/completions` instruct-FIM for non-FIM models and chat-only providers.
+- **two-field setup**: click the status bar item to enter an endpoint and pick a model from `/v1/models` with optional bearer auth.
+- **forward-typing LRU cache**: reuses cached completions as you keep typing and supports optional post-accept prefetching.
+- **cross-file context ring**: sends recent workspace-relative chunks from other edited buffers as `input_extra` when using native `/infill`.
+- **partial accept & quiet status bar**: accept completions by line or word, and inspect active protocol and latency/tokens in the tooltip or inline.
 
-minimal config quickstart: `llama-server --fim-qwen-30b-default --port 7860`
+## quick start
 
-otherwise, setup manually with eg. [unsloth quants](https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF)
+install from VS Code Marketplace, Open VSX, or a GitHub Releases `.vsix`:
 
-## configure
-
-easiest path: click the `$(sparkle) mortar` status bar item and pick **Run setup**.
-this prompts for the endpoint and then fetches the model list from the server.
-
-or set two things in vs code settings directly:
-
-- `mortar.endpoint` — base url, e.g. `http://localhost:7860`
-- `mortar.model` — model name, e.g. `qwen3-coder-30b-a3b-instruct:Q8_0`
-
-optional:
-
-- `mortar.apiKey` — bearer token.
-- `mortar.mode` — `auto` (default, probes /infill then falls back), `infill`, `openai`.
-- `mortar.openaiPromptTemplate` — FIM template used only in openai mode.
-  default is qwen-style `<|fim_prefix|>{prefix}{prompt}<|fim_suffix|>{suffix}<|fim_middle|>`.
-- `mortar.statusBar` — show the status bar indicator (default true).
-- `mortar.ringNChunks` — max chunks from recently-edited buffers to pass as extra context (default 16, 0 disables).
-- `mortar.prefetch` — speculatively fetch the next completion after each accept (default false).
-- `mortar.statusBarTimings` — show completion timings inline in the status bar text (default false; timings always available in the tooltip).
-
-## build
-
-```
-make deps
-make compile
+```sh
+code --install-extension khimaros.mortar
+# or for VSCodium / Open VSX:
+codium --install-extension khimaros.mortar
+# or manually from a release asset after verifying SHA256SUMS:
+sha256sum -c SHA256SUMS --ignore-missing && code --install-extension mortar-<version>.vsix
 ```
 
-run the extension via `F5` in vs code (launches the extension host).
+start a FIM-capable server (for example `llama-server` with an [Unsloth Qwen3-Coder quant](https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF)):
 
-## commands
-
-- `Mortar: Trigger Completion` — force a fresh suggestion at the cursor.
-- `Mortar: Toggle Automatic Completion` — enable/disable automatic triggers.
-- `Mortar: Run Setup` — endpoint + model selection.
-- `Mortar: Configure Endpoint` — just the endpoint.
-- `Mortar: Select Model` — fetch `/v1/models` and pick one.
-- `Mortar: Show Menu` — quick-pick of the above (also bound to the status bar click).
-- `Mortar: Open Settings` — jump to the extension's settings pane.
-- `Mortar: Accept Next Line of Completion` / `Mortar: Accept Next Word of Completion` — partial-accept wrappers for keybindings.
-
-## tests
-
-```
-make test           # unit tests only
+```sh
+llama-server --fim-qwen-30b-default --port 7860
 ```
 
-integration tests are skipped unless you point them at a live server:
+in VS Code, click the `mortar` status bar item and pick **Run setup** to enter your endpoint URL and select a model.
 
-- `MORTAR_TEST_ENDPOINT` — base url, e.g. `http://localhost:7860` (required).
-- `MORTAR_TEST_MODEL` — model name the server should load for the run (optional if the server only has one model).
+## usage
 
+day-to-day workflow is automatic ghost-text suggestions while typing (`Tab` to accept). key settings and commands:
+
+- `mortar.endpoint` / `mortar.model` -- server base URL (trailing `/v1`, `/v1/completions`, `/v1/chat/completions`, or `/infill` stripped) and model ID; optional `mortar.apiKey` for bearer auth.
+- `mortar.mode` -- `auto` (default), `infill`, `openai`, or `chat`.
+- `Mortar: Show Menu` -- quick-pick for setup, endpoint, model, toggle, and settings (also bound to clicking the status bar item).
+- `Mortar: Trigger Completion` / `Mortar: Toggle Automatic Completion` -- force a fresh completion or pause auto-triggering.
+- `Mortar: Accept Next Line of Completion` / `Mortar: Accept Next Word of Completion` -- keybinding wrappers for partial acceptance.
+
+see [DESIGN.md](DESIGN.md) for the complete `mortar.*` settings reference.
+
+## architecture
+
+```text
+cursor edit -> debounce + ContextRing -> LruCache lookup
+                                             | (miss)
+                                             v
+  inline ghost text <- trim/dedup <- FimClient (/infill -> /v1/completions -> /v1/chat/completions)
 ```
-MORTAR_TEST_ENDPOINT=http://localhost:7860 \
-MORTAR_TEST_MODEL=qwen3-coder-30b-a3b-instruct:Q8_0 \
-  make test
+
+`provider.ts` debounces automatic triggers, cancels stale requests and prefetches via `AbortController`, checks `cache.ts` (including forward-typing prefix reuse), and delegates misses to `client.ts`. in `auto` mode, `client.ts` probes `/infill` first (preferring native llama.cpp FIM), falls back to `/v1/completions` with matched FIM templates and stop strings from `templates.ts` for FIM-capable models on non-llama.cpp servers, and degrades to `/v1/chat/completions` instruct-FIM when `llama-server` reports a model lacks FIM tokens (`HTTP 501`) or when targeting a non-FIM / chat-only provider. the active tier is shown in the status bar tooltip.
+
+caveats: mortar talks strictly to an existing remote server and never spawns a local inference process; cross-file `input_extra` chunks only apply on native `/infill`, and non-FIM chat fallback has higher latency and lower positional precision than native FIM models. see [DESIGN.md](DESIGN.md) for wire schemas and module details.
+
+## development
+
+toolchains (`node`, `python`) are pinned in [mise.toml](mise.toml):
+
+```sh
+mise install
+make            # compile and package dist/mortar-<version>.vsix
+make lint       # eslint and ASCII/hygiene checks
+make test       # unit tests and workflow/metadata validation
+make test-e2e   # release package + .vsix/SHA256SUMS verification
+make precommit  # full pre-commit gate
+make release    # package dist/mortar-<version>.vsix + dist/SHA256SUMS
+make media      # regenerate resources/logo.png and docs/media/hero.png
+make bump       # file-only version bump (LEVEL=minor|patch|major or VERSION=X.Y.Z)
 ```
 
-## protocols
+press `F5` in VS Code to launch the extension host. live-server integration tests run when `MORTAR_TEST_ENDPOINT` (and optional `MORTAR_TEST_MODEL`) are set:
 
-mortar speaks two wire protocols:
+```sh
+MORTAR_TEST_ENDPOINT=http://localhost:7860 MORTAR_TEST_MODEL=qwen3-coder-30b-a3b-instruct:Q8_0 make test
+```
 
-1. **native llama.cpp `/infill`** — preferred. the server applies the right
-   FIM tokens for the loaded model.
-2. **openai `/v1/completions`** — fallback. the extension wraps the prompt in
-   a FIM template client-side and uses stop strings.
-
-see `DESIGN.md` for the exact request shapes.
-
-## reference implementations
-
-- llama.vscode
-- llama.vim
+see [REQUIREMENTS.md](REQUIREMENTS.md), [DESIGN.md](DESIGN.md), and [ROADMAP.md](ROADMAP.md).

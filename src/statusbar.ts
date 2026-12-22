@@ -1,10 +1,18 @@
 import * as vscode from "vscode";
+import { Protocol } from "./client";
 
 interface LastStats {
     predictedMs?: number;
     predictedN?: number;
+    protocol?: Protocol;
     at: number;
 }
+
+const PROTOCOL_LABELS: Record<Protocol, string> = {
+    infill: "native /infill",
+    openai: "openai /v1/completions (fim)",
+    chat: "chat /v1/chat/completions (non-fim)",
+};
 
 type State =
     | { kind: "idle" }
@@ -52,8 +60,8 @@ export class StatusBar {
         this.setState({ kind: "thinking", since: Date.now() });
     }
 
-    showDone(predictedMs?: number, predictedN?: number): void {
-        this.last = { predictedMs, predictedN, at: Date.now() };
+    showDone(predictedMs?: number, predictedN?: number, protocol?: Protocol): void {
+        this.last = { predictedMs, predictedN, protocol, at: Date.now() };
         this.setState({ kind: "done" });
     }
 
@@ -132,10 +140,11 @@ export class StatusBar {
 
     private buildTooltip(state: string): vscode.MarkdownString {
         const md = new vscode.MarkdownString();
-        md.appendMarkdown(`**mortar** — ${state}\n\n`);
+        md.appendMarkdown(`**mortar** -- ${state}\n\n`);
         if (this.last) {
-            const { predictedMs, predictedN } = this.last;
+            const { predictedMs, predictedN, protocol } = this.last;
             md.appendMarkdown(`last completion:\n`);
+            if (protocol) md.appendMarkdown(`- protocol: ${PROTOCOL_LABELS[protocol]}\n`);
             if (predictedMs !== undefined) md.appendMarkdown(`- time: ${Math.round(predictedMs)} ms\n`);
             if (predictedN !== undefined) md.appendMarkdown(`- tokens: ${predictedN}\n`);
             if (predictedMs !== undefined && predictedN) {

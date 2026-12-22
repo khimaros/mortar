@@ -1,0 +1,130 @@
+# package and publish the mortar vsix on pushed vX.Y.Z tags.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MISE_AUTO_INSTALL: "0"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: validate tag format and manifest version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag $GITHUB_REF_NAME does not match vX.Y.Z" >&2
+            exit 1
+          fi
+          tag_ver="${GITHUB_REF_NAME#v}"
+          pkg_ver="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
+          lock_ver="$(python3 -c 'import json; d = json.load(open("package-lock.json")); print(d.get("version", ""))')"
+          if [[ "$pkg_ver" != "$tag_ver" ]]; then
+            echo "package.json version ($pkg_ver) != tag ($GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
+          if [[ "$lock_ver" != "$tag_ver" ]]; then
+            echo "package-lock.json version ($lock_ver) != tag ($GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node python
+
+      - name: run precommit and package release
+        run: |
+          make precommit
+          make release
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mortar-vsix
+          path: |
+            dist/mortar-*.vsix
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mortar-vsix
+          path: dist
+
+      - name: verify checksums
+        working-directory: dist
+        run: LC_ALL=C sha256sum -c SHA256SUMS
+
+      - name: publish github release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes_args=(--generate-notes)
+          if [ -f .github/release-notes.md ]; then
+            notes_args=(--notes "$(cat .github/release-notes.md)" --generate-notes)
+          fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              --verify-tag \
+              "${notes_args[@]}"
+          fi
+
+      - name: publish to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "skipping VS Code Marketplace publish: VSCE_PAT is not configured"
+            exit 0
+          fi
+          npm ci --ignore-scripts
+          npx --no-install vsce publish \
+            --packagePath "dist/mortar-${GITHUB_REF_NAME#v}.vsix" \
+            --skip-duplicate
+
+      - name: publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "skipping Open VSX publish: OVSX_PAT is not configured"
+            exit 0
+          fi
+          [ -d node_modules ] || npm ci --ignore-scripts
+          npx --no-install ovsx publish \
+            "dist/mortar-${GITHUB_REF_NAME#v}.vsix" \
+            --skip-duplicate
